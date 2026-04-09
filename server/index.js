@@ -21,8 +21,40 @@ config({ path: join(__dirname, '.env') });
 
 const PORT = process.env.PORT || 3001;
 const API_KEY = process.env.GEMINI_API_KEY;
+const ACCESS_TOKEN = process.env.ACCESS_TOKEN || 'test-secret-token'; // The password
 const GEMINI_MODEL = 'gemini-3.1-flash-live-preview';
 const GEMINI_WS_URL = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${API_KEY}`;
+
+// --- 3. Allowed Origins (CORS & WebSocket Origin check) ---
+// In production, set ALLOWED_ORIGINS env var to your domain(s), e.g.: "https://app.example.com,https://www.example.com"
+// During development, localhost and LAN IPs are allowed by default.
+const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
+  ? process.env.ALLOWED_ORIGINS.split(',')
+  : ['https://localhost:5173', 'https://192.168.2.109:5173', 'http://localhost:5173', 'http://192.168.2.109:5173'];
+
+function isOriginAllowed(origin) {
+  if (!origin) return false;
+  return ALLOWED_ORIGINS.some(allowed => origin === allowed);
+}
+
+// --- 2. Rate Limiting & Concurrency Config ---
+const MAX_CONCURRENT_PER_IP = 3;        // max simultaneous connections per IP
+const MAX_CONNECTIONS_PER_MINUTE = 10;   // max new connections per IP per minute
+const ipConnections = new Map();          // IP -> Set of active WebSocket instances
+const ipConnectionTimestamps = new Map(); // IP -> array of connect timestamps
+
+// Clean up stale rate-limit entries every 5 minutes
+setInterval(() => {
+  const cutoff = Date.now() - 60_000;
+  for (const [ip, timestamps] of ipConnectionTimestamps) {
+    const recent = timestamps.filter(t => t > cutoff);
+    if (recent.length === 0) ipConnectionTimestamps.delete(ip);
+    else ipConnectionTimestamps.set(ip, recent);
+  }
+  for (const [ip, sockets] of ipConnections) {
+    if (sockets.size === 0) ipConnections.delete(ip);
+  }
+}, 300_000);
 
 // Map from language code to display name for the system prompt
 const LANG_NAMES = {
@@ -74,7 +106,14 @@ Strict output rules:
 
 // HTTP server (for health checks and CORS preflight)
 const httpServer = createServer((req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const origin = req.headers.origin;
+
+  // --- 3. Strict CORS ---
+  if (origin && isOriginAllowed(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  // Do NOT set Access-Control-Allow-Origin if origin is not in the allow list
+
   if (req.url === '/health') {
     res.writeHead(200);
     res.end(JSON.stringify({ status: 'ok', model: GEMINI_MODEL }));
@@ -85,10 +124,64 @@ const httpServer = createServer((req, res) => {
 });
 
 // WebSocket server for frontend clients
-const wss = new WebSocketServer({ server: httpServer });
+// --- 4. Max message size limit (256KB) to prevent memory flood ---
+const wss = new WebSocketServer({ server: httpServer, maxPayload: 256 * 1024 });
 
 wss.on('connection', (clientWs, req) => {
-  console.log('[Proxy] Client connected from', req.socket.remoteAddress);
+  // --- 3. Origin Validation (WebSocket) ---
+  const origin = req.headers.origin;
+  if (!isOriginAllowed(origin)) {
+    console.warn(`[Proxy] Rejected connection from disallowed origin: ${origin || '(none)'} (IP: ${req.socket.remoteAddress})`);
+    clientWs.close(1008, 'Forbidden: Origin not allowed');
+    return;
+  }
+
+  // --- 1. Token Authentication ---
+  // Extract token from query parameters: ws://localhost:3001/?token=xxxxx
+  const urlParams = new URLSearchParams(req.url.split('?')[1]);
+  const clientToken = urlParams.get('token');
+
+  if (clientToken !== ACCESS_TOKEN) {
+    console.warn(`[Proxy] Rejected unauthorized connection from ${req.socket.remoteAddress}. Token mismatch.`);
+    // Close with 1008 Policy Violation
+    clientWs.close(1008, 'Unauthorized: Invalid Token');
+    return;
+  }
+
+  console.log('[Proxy] Client authenticated and connected from', req.socket.remoteAddress);
+
+  // --- 2. Rate Limiting & Concurrency Check ---
+  const clientIP = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress;
+
+  // Check concurrent connections
+  const activeConns = ipConnections.get(clientIP) || new Set();
+  if (activeConns.size >= MAX_CONCURRENT_PER_IP) {
+    console.warn(`[Proxy] Rejected connection from ${clientIP}: max ${MAX_CONCURRENT_PER_IP} concurrent connections exceeded.`);
+    clientWs.close(1008, 'Too many concurrent connections');
+    return;
+  }
+
+  // Check connection rate (per minute)
+  const now = Date.now();
+  const timestamps = ipConnectionTimestamps.get(clientIP) || [];
+  const recentTimestamps = timestamps.filter(t => t > now - 60_000);
+  if (recentTimestamps.length >= MAX_CONNECTIONS_PER_MINUTE) {
+    console.warn(`[Proxy] Rejected connection from ${clientIP}: rate limit (${MAX_CONNECTIONS_PER_MINUTE}/min) exceeded.`);
+    clientWs.close(1008, 'Rate limit exceeded, try again later');
+    return;
+  }
+
+  // Track this connection
+  recentTimestamps.push(now);
+  ipConnectionTimestamps.set(clientIP, recentTimestamps);
+  activeConns.add(clientWs);
+  ipConnections.set(clientIP, activeConns);
+
+  // Remove from tracking when connection closes
+  clientWs.on('close', () => {
+    activeConns.delete(clientWs);
+    if (activeConns.size === 0) ipConnections.delete(clientIP);
+  });
 
   let geminiWs = null;
   let sessionReady = false;
@@ -96,6 +189,11 @@ wss.on('connection', (clientWs, req) => {
   let pendingTranscript = '';  // buffer streaming text until turnComplete
   let sourceLang = 'en-US';
   let targetLang = 'zh-CN';
+
+  // --- 4. Buffer Limits ---
+  const MAX_PENDING_AUDIO_CHUNKS = 50;   // max buffered chunks before Gemini is ready
+  const MAX_AUDIO_CHUNK_SIZE = 200_000;   // max base64 string length per audio message (~150KB decoded)
+  const MAX_TRANSCRIPT_LENGTH = 10_000;   // max characters in pending transcript buffer
 
   function connectToGemini() {
     console.log('[Proxy] Connecting to Gemini Live API...');
@@ -169,9 +267,11 @@ wss.on('connection', (clientWs, req) => {
             }
           }
 
-          // Accumulate streaming transcript chunks
+          // Accumulate streaming transcript chunks (with limit)
           if (outputTranscription?.text) {
-            pendingTranscript += outputTranscription.text;
+            if (pendingTranscript.length < MAX_TRANSCRIPT_LENGTH) {
+              pendingTranscript += outputTranscription.text;
+            }
           }
 
           // On turnComplete: flush the buffered sentence as one message
@@ -243,8 +343,22 @@ wss.on('connection', (clientWs, req) => {
         }
 
         case 'audio': {
+          // --- 4. Validate audio chunk size ---
+          if (!msg.data || typeof msg.data !== 'string') {
+            console.warn('[Proxy] Invalid audio message: missing or non-string data');
+            break;
+          }
+          if (msg.data.length > MAX_AUDIO_CHUNK_SIZE) {
+            console.warn(`[Proxy] Rejected oversized audio chunk: ${msg.data.length} chars (max ${MAX_AUDIO_CHUNK_SIZE})`);
+            break;
+          }
+
           // Forward PCM audio chunk to Gemini
           if (!sessionReady) {
+            // Cap the pending buffer — drop oldest if full
+            if (pendingAudioChunks.length >= MAX_PENDING_AUDIO_CHUNKS) {
+              pendingAudioChunks.shift(); // drop oldest
+            }
             pendingAudioChunks.push(msg.data);
           } else {
             sendAudioToGemini(msg.data);

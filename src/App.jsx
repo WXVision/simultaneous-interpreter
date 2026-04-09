@@ -409,7 +409,9 @@ export default function App() {
       return;
     }
 
-    const ws = new WebSocket(PROXY_URL);
+    // Append authentication token to the WebSocket connection
+    const token = import.meta.env.VITE_APP_TOKEN || '';
+    const ws = new WebSocket(`${PROXY_URL}?token=${token}`);
     wsRef.current = ws;
 
     ws.onopen = () => {

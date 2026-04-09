@@ -133,7 +133,10 @@ export function useTranslation({
 
     updateState('connecting');
 
-    const ws = new WebSocket(PROXY_URL);
+    // Append the authentication token to the connection URL
+    const token = import.meta.env.VITE_APP_TOKEN || '';
+    const wsUrl = `${PROXY_URL}?token=${token}`;
+    const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
     ws.onopen = () => {

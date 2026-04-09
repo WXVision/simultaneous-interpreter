@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import fs from 'fs'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -76,4 +77,17 @@ export default defineConfig({
       },
     }),
   ],
+  server: {
+    https: {
+      key: fs.readFileSync('./192.168.2.109+2-key.pem'),
+      cert: fs.readFileSync('./192.168.2.109+2.pem'),
+    },
+    host: '0.0.0.0',
+    proxy: {
+      '/ws': {
+        target: 'ws://localhost:3001',
+        ws: true,
+      },
+    },
+  },
 })
