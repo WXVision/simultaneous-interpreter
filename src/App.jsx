@@ -54,28 +54,33 @@ function StatusPill({ state }) {
 // --- Orb ---
 function TranslationOrb({ state, audioLevelRef, onToggle }) {
   const orbRef = useRef(null);
+  const glowRef = useRef(null);  // separate GPU layer for glow
   const rafRef = useRef(null);
   const smoothRef = useRef(1);
+  const smoothGlowRef = useRef(0);
 
-  // Audio-reactive animation via rAF — no React re-renders
+  // Audio-reactive animation via rAF — only mutates transform & opacity (GPU composited)
   useEffect(() => {
     if (state !== 'active') {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
-      if (orbRef.current) {
-        orbRef.current.style.transform = '';
-        orbRef.current.style.boxShadow = '';
-      }
+      if (orbRef.current)  orbRef.current.style.transform = '';
+      if (glowRef.current) glowRef.current.style.opacity = '0';
       return;
     }
     const tick = () => {
       const level = audioLevelRef.current ?? 0;
-      const target = 1 + level * 0.32;
-      smoothRef.current += (target - smoothRef.current) * 0.15;
+      // Smooth the scale
+      const targetScale = 1 + level * 0.28;
+      smoothRef.current += (targetScale - smoothRef.current) * 0.15;
+      // Smooth the glow opacity
+      smoothGlowRef.current += (level - smoothGlowRef.current) * 0.15;
+
       if (orbRef.current) {
-        const s = smoothRef.current;
-        const glow = Math.round(level * 45);
-        orbRef.current.style.transform = `scale(${s.toFixed(3)})`;
-        orbRef.current.style.boxShadow = `0 0 ${glow}px rgba(34,211,238,${(level * 0.6).toFixed(2)}), 0 0 ${glow * 2}px rgba(8,145,178,${(level * 0.25).toFixed(2)})`;
+        orbRef.current.style.transform = `scale(${smoothRef.current.toFixed(3)}) translateZ(0)`;
+      }
+      if (glowRef.current) {
+        // Opacity only — GPU composited layer, zero repaint cost
+        glowRef.current.style.opacity = smoothGlowRef.current.toFixed(3);
       }
       rafRef.current = requestAnimationFrame(tick);
     };
@@ -86,13 +91,11 @@ function TranslationOrb({ state, audioLevelRef, onToggle }) {
   const isActive = state === 'active' || state === 'connecting';
   return (
     <div className="relative flex justify-center items-center" style={{ width: 260, height: 260 }}>
+      {/* Glow halo on its own GPU layer — only opacity is animated */}
+      <div ref={glowRef} className="orb-glow" style={{ opacity: 0 }} />
       {isActive && (
-        <>
-          <div className="absolute rounded-full border border-[#22D3EE]/20 animate-ping pointer-events-none"
-               style={{ width: 260, height: 260, animationDuration: '2s' }} />
-          <div className="absolute rounded-full border border-[#0891B2]/10 animate-ping pointer-events-none"
-               style={{ width: 305, height: 305, animationDuration: '2.5s', animationDelay: '0.4s' }} />
-        </>
+        <div className="absolute rounded-full border border-[#22D3EE]/20 animate-ping pointer-events-none"
+             style={{ width: 280, height: 280, animationDuration: '2s', willChange: 'transform, opacity' }} />
       )}
       <button
         id="orb-button"

@@ -4,6 +4,20 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import fs from 'fs'
 
+// Load local HTTPS certs only if they exist (local dev only, not on Netlify CI)
+function getLocalHttps() {
+  try {
+    return {
+      key: fs.readFileSync('./192.168.2.109+2-key.pem'),
+      cert: fs.readFileSync('./192.168.2.109+2.pem'),
+    };
+  } catch {
+    return undefined; // cert files don't exist on CI/production — skip HTTPS
+  }
+}
+
+const localHttps = getLocalHttps();
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
@@ -45,7 +59,6 @@ export default defineConfig({
         dir: 'ltr',
       },
       workbox: {
-        // Cache Google Fonts
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -54,7 +67,7 @@ export default defineConfig({
               cacheName: 'google-fonts-cache',
               expiration: {
                 maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365, // 1 year
+                maxAgeSeconds: 60 * 60 * 24 * 365,
               },
               cacheableResponse: { statuses: [0, 200] },
             },
@@ -72,17 +85,15 @@ export default defineConfig({
             },
           },
         ],
-        // Pre-cache all static assets
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
       },
     }),
   ],
   server: {
-    https: {
-      key: fs.readFileSync('./192.168.2.109+2-key.pem'),
-      cert: fs.readFileSync('./192.168.2.109+2.pem'),
-    },
+    // HTTPS only active locally when mkcert certs exist; skipped on Netlify build servers
+    ...(localHttps ? { https: localHttps } : {}),
     host: '0.0.0.0',
+    // Dev-only proxy: /ws → local backend port 3001
     proxy: {
       '/ws': {
         target: 'ws://localhost:3001',

@@ -39,45 +39,62 @@ h1, h2, h3, h4, .font-heading {
   font-family: var(--font-heading);
 }
 
-/* Animations for the translation orb - keeping the liquid flow but adjusting glow */
+/* Animations for the translation orb */
+/* IMPORTANT: Only animate transform & opacity — GPU composited, no repaint/reflow */
 @keyframes liquidFluiid {
-  0% { border-radius: 50%; }
-  25% { border-radius: 45% 55% 45% 55% / 55% 45% 55% 45%; }
-  50% { border-radius: 55% 45% 55% 45% / 45% 55% 45% 55%; }
-  75% { border-radius: 48% 52% 48% 52% / 52% 48% 52% 48%; }
-  100% { border-radius: 50%; }
+  /* Replaced border-radius morphing (causes reflow) with scale pulsing (GPU only) */
+  0%   { transform: scale(1);    }
+  25%  { transform: scale(1.02); }
+  50%  { transform: scale(0.98); }
+  75%  { transform: scale(1.01); }
+  100% { transform: scale(1);    }
 }
 
 @keyframes gradientShift {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
+  0%   { background-position: 0% 50%;   }
+  50%  { background-position: 100% 50%; }
+  100% { background-position: 0% 50%;   }
 }
 
 @keyframes pulseWave {
-  0% {
-    box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.4), 0 0 0 0 rgba(8, 145, 178, 0.4);
-    transform: scale(1);
-  }
-  50% { transform: scale(1.05); }
-  70% { box-shadow: 0 0 0 30px rgba(34, 211, 238, 0), 0 0 0 60px rgba(8, 145, 178, 0); }
-  100% {
-    box-shadow: 0 0 0 0 rgba(34, 211, 238, 0), 0 0 0 0 rgba(8, 145, 178, 0);
-    transform: scale(1);
-  }
+  /* Replaced box-shadow animation (causes repaint) with opacity-only glow layer */
+  0%   { transform: scale(1);    }
+  50%  { transform: scale(1.04); }
+  100% { transform: scale(1);    }
+}
+
+/* Glow layer: separate element so only opacity is animated (zero repaint) */
+@keyframes glowPulse {
+  0%   { opacity: 0.3; }
+  50%  { opacity: 0.9; }
+  100% { opacity: 0.3; }
 }
 
 .orb-idle {
   background: linear-gradient(135deg, var(--color-accent-blue), var(--color-secondary), var(--color-accent-cyan));
   background-size: 200% 200%;
   animation: liquidFluiid 6s ease-in-out infinite, gradientShift 8s ease infinite;
-  box-shadow: 0px 4px 40px rgba(34, 211, 238, 0.15);
+  will-change: transform;
+  transform: translateZ(0); /* Force GPU layer */
 }
 
 .orb-active {
   background: linear-gradient(135deg, var(--color-accent-blue), var(--color-secondary), var(--color-accent-cyan));
   background-size: 200% 200%;
   animation: pulseWave 1.5s ease-in-out infinite, gradientShift 4s ease infinite;
+  will-change: transform;
+  transform: translateZ(0); /* Force GPU layer */
+}
+
+/* Glow halo: only opacity changes, GPU composited on its own layer */
+.orb-glow {
+  position: absolute;
+  inset: -20px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(34,211,238,0.4) 0%, rgba(8,145,178,0.15) 50%, transparent 70%);
+  pointer-events: none;
+  will-change: opacity;
+  transform: translateZ(0);
 }
 
 .mask-y-fade {
