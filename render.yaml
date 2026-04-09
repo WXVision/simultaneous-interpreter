@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: ai-polyglot-backend
+    env: node
+    region: singapore # 离国内近，延迟低
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node index.js
+    envVars:
+      - key: PORT
+        value: 3001
+      - key: ALLOWED_ORIGINS
+        value: https://ai-polyglot-vision.netlify.app
+      - key: ACCESS_TOKEN
+        value: vision12345
+      - key: GEMINI_API_KEY
+        sync: false # 故意为空，部署时 Render 网页会弹框让你自己填
