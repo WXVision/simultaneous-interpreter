@@ -1,0 +1,90 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400;500;600;700&family=Share+Tech+Mono&display=swap');
+
+@theme {
+  --color-primary: #0F172A;
+  --color-secondary: #1E293B;
+  --color-accent-cyan: #22D3EE;
+  --color-accent-blue: #0891B2;
+  --color-dark-bg: #020617;
+  
+  --font-heading: "Share Tech Mono", monospace;
+  --font-body: "Fira Code", monospace;
+}
+
+body {
+  background-color: #010b18;
+  color: #F8FAFC;
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  font-family: var(--font-body);
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+}
+
+#root {
+  width: 100%;
+  max-width: 430px;
+  min-height: 100dvh;
+  position: relative;
+  background-color: var(--color-dark-bg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+h1, h2, h3, h4, .font-heading {
+  font-family: var(--font-heading);
+}
+
+/* Animations for the translation orb - keeping the liquid flow but adjusting glow */
+@keyframes liquidFluiid {
+  0% { border-radius: 50%; }
+  25% { border-radius: 45% 55% 45% 55% / 55% 45% 55% 45%; }
+  50% { border-radius: 55% 45% 55% 45% / 45% 55% 45% 55%; }
+  75% { border-radius: 48% 52% 48% 52% / 52% 48% 52% 48%; }
+  100% { border-radius: 50%; }
+}
+
+@keyframes gradientShift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes pulseWave {
+  0% {
+    box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.4), 0 0 0 0 rgba(8, 145, 178, 0.4);
+    transform: scale(1);
+  }
+  50% { transform: scale(1.05); }
+  70% { box-shadow: 0 0 0 30px rgba(34, 211, 238, 0), 0 0 0 60px rgba(8, 145, 178, 0); }
+  100% {
+    box-shadow: 0 0 0 0 rgba(34, 211, 238, 0), 0 0 0 0 rgba(8, 145, 178, 0);
+    transform: scale(1);
+  }
+}
+
+.orb-idle {
+  background: linear-gradient(135deg, var(--color-accent-blue), var(--color-secondary), var(--color-accent-cyan));
+  background-size: 200% 200%;
+  animation: liquidFluiid 6s ease-in-out infinite, gradientShift 8s ease infinite;
+  box-shadow: 0px 4px 40px rgba(34, 211, 238, 0.15);
+}
+
+.orb-active {
+  background: linear-gradient(135deg, var(--color-accent-blue), var(--color-secondary), var(--color-accent-cyan));
+  background-size: 200% 200%;
+  animation: pulseWave 1.5s ease-in-out infinite, gradientShift 4s ease infinite;
+}
+
+.mask-y-fade {
+  mask-image: linear-gradient(to bottom, transparent, black 15%, black 85%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 15%, black 85%, transparent);
+}
+
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.05); border-radius: 4px; }
