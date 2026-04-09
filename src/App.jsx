@@ -376,7 +376,12 @@ export default function App() {
   }
 
   // --- Stop everything ---
+  const stoppingRef = useRef(false);
   const stopAll = useCallback(() => {
+    // Guard against re-entrant calls (onclose + onerror both calling stopAll)
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+
     clearInterval(sendIntervalRef.current); sendIntervalRef.current = null;
     cancelAnimationFrame(analyserRafRef.current); analyserRafRef.current = null;
     audioLevelRef.current = 0;
@@ -389,13 +394,23 @@ export default function App() {
     micStreamRef.current?.getTracks().forEach((t) => t.stop()); micStreamRef.current = null;
     chunkBufferRef.current = [];
 
-    if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(JSON.stringify({ type: 'stop' }));
-    wsRef.current?.close(); wsRef.current = null;
+    // Only send 'stop' if WebSocket is genuinely open
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ type: 'stop' })); } catch (_) {}
+    }
+    // Close WS after a tiny delay to let 'stop' message flush
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      ws.close();
+    }
+    wsRef.current = null;
 
     playbackCtxRef.current?.close().catch(() => {}); playbackCtxRef.current = null;
     playbackQueueRef.current = Promise.resolve();
 
     setAppState('idle');
+    // Reset guard after cleanup is fully done
+    setTimeout(() => { stoppingRef.current = false; }, 100);
   }, []);
 
   // --- Start session ---
@@ -447,11 +462,13 @@ export default function App() {
       } catch (err) { console.error('[App] msg parse error', err); }
     };
 
-    ws.onerror = (e) => { console.error('[App] WS error', e); stopAll(); };
+    ws.onerror = (e) => { console.error('[App] WS error', e); };
     ws.onclose = (e) => {
       console.log('[App] WS closed', e.code, e.reason);
-      // Always ensure we're back to idle when the socket closes unexpectedly
-      stopAll();
+      // Only auto-stop if the close wasn't initiated by us (i.e. user didn't click stop)
+      if (wsRef.current === ws) {
+        stopAll();
+      }
     };
   }, [stopAll]);
 
