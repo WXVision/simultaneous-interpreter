@@ -300,10 +300,14 @@ export default function App() {
   function scheduleAudioChunk(base64Data) {
     playbackQueueRef.current = playbackQueueRef.current.then(async () => {
       try {
-        if (!playbackCtxRef.current) {
-          playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
-        }
         const ctx = playbackCtxRef.current;
+        if (!ctx) return; // safety: should have been created in startSession
+
+        // iOS suspends AudioContext aggressively — always resume before play
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
+
         const bin = atob(base64Data);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -417,6 +421,18 @@ export default function App() {
   const startSession = useCallback(async (srcLang, tgtLang) => {
     setAppState('connecting');
     console.log('[App] Starting session...', srcLang, '->', tgtLang);
+
+    // Create playback AudioContext NOW during user gesture (tap/click).
+    // MUST happen here — iOS Safari requires AudioContext creation inside a
+    // user-initiated event handler, otherwise audio is silenced or routed
+    // to the earpiece instead of speaker/headphones.
+    if (!playbackCtxRef.current || playbackCtxRef.current.state === 'closed') {
+      playbackCtxRef.current = new AudioContext({ sampleRate: 24000 });
+    }
+    // Force-resume in case iOS suspended it
+    if (playbackCtxRef.current.state === 'suspended') {
+      await playbackCtxRef.current.resume();
+    }
 
     let stream;
     try {
