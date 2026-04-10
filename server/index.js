@@ -213,9 +213,6 @@ wss.on('connection', (clientWs, req) => {
                 prebuilt_voice_config: { voice_name: 'Zephyr' },
               },
             },
-            thinking_config: {
-              thinking_level: 'low',
-            },
           },
           system_instruction: {
             parts: [{ text: buildSystemPrompt(sourceLang, targetLang) }],
@@ -267,26 +264,22 @@ wss.on('connection', (clientWs, req) => {
             }
           }
 
-          // Accumulate streaming transcript chunks (with limit)
+          // Stream transcript fragments immediately (low latency, text appears as model speaks)
           if (outputTranscription?.text) {
-            if (pendingTranscript.length < MAX_TRANSCRIPT_LENGTH) {
-              pendingTranscript += outputTranscription.text;
+            if (clientWs.readyState === WebSocket.OPEN) {
+              clientWs.send(JSON.stringify({
+                type: 'transcript',
+                text: outputTranscription.text,
+                sourceLang,
+                targetLang,
+              }));
             }
           }
 
-          // On turnComplete: flush the buffered sentence as one message
+          // turnComplete signals end of this reply turn
           if (turnComplete) {
             if (clientWs.readyState === WebSocket.OPEN) {
-              if (pendingTranscript.trim()) {
-                clientWs.send(JSON.stringify({
-                  type: 'transcript',
-                  text: pendingTranscript.trim(),
-                  sourceLang,
-                  targetLang,
-                }));
-              }
               clientWs.send(JSON.stringify({ type: 'turnComplete' }));
-              pendingTranscript = '';
             }
           }
         }

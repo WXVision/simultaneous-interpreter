@@ -280,6 +280,7 @@ export default function App() {
   const chunkBufferRef = useRef([]);
   const playbackCtxRef = useRef(null);
   const playbackQueueRef = useRef(Promise.resolve()); // sequential playback
+  const streamingMsgIdRef = useRef(null); // tracks the currently streaming transcript message
 
   const isTranslating = appState === 'active' || appState === 'connecting';
 
@@ -376,7 +377,7 @@ export default function App() {
       for (const c of chunkBufferRef.current) { merged.set(c, offset); offset += c.length; }
       chunkBufferRef.current = [];
       wsRef.current.send(JSON.stringify({ type: 'audio', data: encodeAudioChunk(merged) }));
-    }, 250);
+    }, 100); // 100ms = minimal latency while still batching efficiently
   }
 
   // --- Stop everything ---
@@ -460,12 +461,28 @@ export default function App() {
         if (msg.type === 'ready') {
           setAppState('active');
           setupPCMPipeline(stream);
-        } else if (msg.type === 'transcript' && msg.text?.trim()) {
-          setTranscript((prev) => [...prev, {
-            id: msgIdRef.current++,
-            text: msg.text.trim(),
-            targetLang: msg.targetLang || targetLang,
-          }]);
+        } else if (msg.type === 'transcript' && msg.text) {
+          // Streaming: append fragment to the current in-progress message
+          setTranscript((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.id === streamingMsgIdRef.current) {
+              // Append to existing streaming entry
+              const updated = [...prev];
+              updated[updated.length - 1] = { ...last, text: last.text + msg.text };
+              return updated;
+            } else {
+              // First fragment of a new turn — create new entry
+              streamingMsgIdRef.current = msgIdRef.current++;
+              return [...prev, {
+                id: streamingMsgIdRef.current,
+                text: msg.text,
+                targetLang: msg.targetLang || targetLang,
+              }];
+            }
+          });
+        } else if (msg.type === 'turnComplete') {
+          // Lock in the current message, next transcript starts a new bubble
+          streamingMsgIdRef.current = null;
         } else if (msg.type === 'audio') {
           scheduleAudioChunk(msg.data);
         } else if (msg.type === 'error') {
